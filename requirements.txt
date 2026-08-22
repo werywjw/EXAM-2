@@ -1,0 +1,12 @@
+torch
+torchvision
+torchaudio
+datasets
+peft
+transformers
+accelerate
+soundfile
+librosa
+tqdm
+numpy
+pandas
