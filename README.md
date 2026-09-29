@@ -31,3 +31,16 @@ Furthermore, we propose Gemma3n-EXAM<sup>2</sup>, a lightweight fusion-model fin
 chmod +x train_all.sh
 ./train_all.sh 
 ```
+
+## Citation
+
+Please kindly cite if you find this repository helpful. 
+
+```bibtex
+@article{wang2026exam,
+  title={EXAM $\^{} 2$: $$\backslash$underline $\{$Ex$\}$ tending $$$\backslash$underline $\{$A$\}$ udio $$ Understanding $$ in $$$\backslash$underline $\{$M$\}$ ultilingual $$ and $$$\backslash$underline $\{$M$\}$ ultimodal $$ Analysis$},
+  author={Wang, Jiawen and Gao, Xiaoxue and Pang, Zi Haur and Chen, Nancy F},
+  journal={arXiv preprint arXiv:2608.23758},
+  year={2026}
+}
+```
