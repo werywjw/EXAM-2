@@ -1,57 +1,63 @@
+#!/usr/bin/env python3
+"""Transcribe every audio clip with GPT-4o-transcribe (``transcript`` field).
+
+Transcripts are the textual audio input of the cascaded (†) baselines.
+
+    export OPENAI_API_KEY=...
+    python preprocess/transcript.py --input in.json --output out.json --audio-root data
+
+Items that already have a transcript are skipped (resume by passing the
+previous output as ``--input``). Failed items keep ``transcript: null`` and
+get a ``transcription_error`` field; no item is ever dropped.
+"""
+
+import argparse
 import json
 import os
+from pathlib import Path
+
 from openai import OpenAI
+from tqdm import tqdm
 
-client = OpenAI(api_key="API_KEY") # TODO: replace with your OpenAI API key
 
-def transcribe_audio(audio_path):
-    with open(audio_path, "rb") as audio_file:
-        transcript = client.audio.transcriptions.create(
-            model="gpt-4o-transcribe", 
-            file=audio_file
-        )
-    return transcript.text
+def save(data, path):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
 
-def process_transcriptions(input_path, output_path):
 
-    with open(input_path, "r", encoding="utf-8") as f:
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--input", required=True)
+    p.add_argument("--output", required=True)
+    p.add_argument("--audio-root", default="data", help="root that `audio_id` paths are relative to")
+    p.add_argument("--model", default="gpt-4o-transcribe")
+    p.add_argument("--save-every", type=int, default=20)
+    args = p.parse_args()
+
+    client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+    with open(args.input, encoding="utf-8") as f:
         data = json.load(f)
 
-    if not isinstance(data, list):
-        raise ValueError("Expected a list of JSON objects.")
-
-    results = []
-
-    for idx, item in enumerate(data):
-        audio_path = item.get("audio_id")
-
-        if not audio_path:
-            print(f"[{idx}] Missing audio_id, skipping.")
-            continue
-
-        if not os.path.exists(audio_path):
-            print(f"[{idx}] File not found: {audio_path}, skipping.")
-            continue
-
-        print(f"[{idx}] Transcribing: {audio_path}")
-
+    todo = [it for it in data if it.get("transcript") is None]
+    for i, item in enumerate(tqdm(todo, desc="Transcribing"), start=1):
+        path = Path(args.audio_root) / item.get("audio_id", "")
         try:
-            transcript_text = transcribe_audio(audio_path)
-            item["transcript"] = transcript_text
+            with open(path, "rb") as audio:
+                item["transcript"] = client.audio.transcriptions.create(
+                    model=args.model, file=audio
+                ).text
+            item.pop("transcription_error", None)
         except Exception as e:
-            print(f"[{idx}] Error transcribing {audio_path}: {e}")
             item["transcript"] = None
             item["transcription_error"] = str(e)
+            tqdm.write(f"{item.get('id')}: {e}")
+        if i % args.save_every == 0:
+            save(data, args.output)
 
-        results.append(item)
-
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2, ensure_ascii=False)
-
-    print(f"\nDone! Saved transcriptions to: {output_path}")
+    save(data, args.output)
+    print(f"Saved transcripts to {args.output}")
 
 
 if __name__ == "__main__":
-    input_json = "AudioMCQ_clotho.json"          
-    output_json = "AudioMCQ_clotho_transcript.json"
-    process_transcriptions(input_json, output_json)
+    main()

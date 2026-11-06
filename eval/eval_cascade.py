@@ -1,226 +1,133 @@
-import json
+#!/usr/bin/env python3
+"""Evaluate text-only LLMs on EXAM²-test in the cascaded (†) setting.
+
+The audio is replaced by its GPT-4o-transcribe transcript and/or audio caption
+(see ``preprocess/``), so any text LLM can answer the question. Two backends:
+
+* ``azure``  -- an Azure OpenAI / Azure AI deployment (GPT-5-mini, GPT-5.2, Llama-3.3-70B-Instruct, ...)
+* ``ollama`` -- a model served by a local Ollama instance (e.g. ``phi4``)
+
+    export AZURE_OPENAI_API_KEY=...  AZURE_OPENAI_ENDPOINT=...
+    python eval/eval_cascade.py --backend azure --model gpt-5-mini --inputs transcript_caption
+    python eval/eval_cascade.py --backend ollama --model phi4 --langs en
+
+Predictions are stored under ``<key>_<lang>`` and the run resumes if
+``--output`` exists. Score with ``python eval/score.py <output> --key <key>``.
+"""
+
+from __future__ import annotations
+
 import argparse
-from openai import AzureOpenAI
-from tqdm import tqdm
-import os
-import base64
+import re
+import sys
+from pathlib import Path
 
-#TODO: Replace these values with your Azure OpenAI credentials
-client = AzureOpenAI(
-    api_key="REPLACE_WITH_YOUR_API_KEY",
-    api_version="2025-01-01-preview",
-    azure_endpoint="REPLACE_WITH_YOUR_AZURE_ENDPOINT"
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make `exam2` importable
+from exam2.data import LANGUAGES, get_lang_fields, load_or_resume, run_predictions  # noqa: E402
+from exam2.metrics import format_table, score  # noqa: E402
 
-deployment = "Llama-3.3-70B-Instruct"
-# deployment = "gpt-5.2"
-
-
-"""
-Only
-Transcript: 
-{transcript}
-"""
-def ask_gpt_5_mini(transcript, question, choices):
-    formatted_choices = "\n".join(
-        [f"{i+1}. {choice}" for i, choice in enumerate(choices)]
-    )
-
-    prompt = f"""
-You are given:
-
-Audio Transcript:
-{transcript}
-
-Question:
-{question}
-
-Choices:
-{formatted_choices}
-
-Instructions:
+SYSTEM_PROMPT = "You are a precise QA assistant."
+INSTRUCTIONS = """Instructions:
 - Select the SINGLE best answer.
 - Return ONLY the exact choice text.
 - Do not output the choice number.
 - Do not explain.
 - Do not output anything else.
 """
+INPUTS = ("transcript", "caption", "transcript_caption")
 
-    response = client.chat.completions.create(
-        model=deployment,  # current working deployment: "gpt-5.2"
-        messages=[
-            {"role": "system", "content": "You are a precise QA assistant."},
-            {"role": "user", "content": prompt}
-        ],
-        # max_completion_tokens=256,
-        temperature=0.0,  # TODO for deterministic MCQ
+
+def build_prompt(question: str, choices: list[str], transcript: str, caption: str, inputs: str) -> str:
+    context = ""
+    if "transcript" in inputs:
+        context += f"Audio Transcript:\n{transcript}\n\n"
+    if "caption" in inputs:
+        context += f"Audio Caption:\n{caption}\n\n"
+    choices_text = "\n".join(f"{i + 1}. {c}" for i, c in enumerate(choices))
+    return (
+        f"\nYou are given:\n\n{context}"
+        f"Question:\n{question}\n\nChoices:\n{choices_text}\n\n{INSTRUCTIONS}"
     )
 
-    return response.choices[0].message.content.strip()
+
+def optional_float(value: str) -> float | None:
+    return None if value.lower() == "none" else float(value)
 
 
-"""
-Transcript + Caption:  
-Audio Transcript:
-{transcript}
-"""
-def ask_llama33(transcript, caption, question, choices):
-    formatted_choices = "\n".join(
-        [f"{i+1}. {choice}" for i, choice in enumerate(choices)]
-    )
+def parse_args():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--backend", choices=("azure", "ollama"), default="azure")
+    p.add_argument("--model", required=True, help="Azure deployment name or Ollama model tag")
+    p.add_argument("--inputs", choices=INPUTS, default="transcript_caption",
+                   help="which textual audio description(s) to give the model")
+    p.add_argument("--langs", nargs="+", choices=LANGUAGES, default=list(LANGUAGES))
+    p.add_argument("--data", default="data/test/EXAM^2-test.json")
+    p.add_argument("--output", help="default: results/<model>_<inputs>.json")
+    p.add_argument("--key", help="prediction field prefix (default: <model>_<inputs>)")
+    p.add_argument("--temperature", type=optional_float, default=0.0,
+                   help="sampling temperature; 'none' omits it (required by reasoning models)")
+    p.add_argument("--max-tokens", type=int, default=256,
+                   help="max completion tokens (Azure); 0 omits the limit")
+    p.add_argument("--ollama-url", default="http://localhost:11434")
+    p.add_argument("--save-every", type=int, default=1)
+    return p.parse_args()
 
-    prompt = f"""
-You are given:
 
-Audio Transcript:
-{transcript}
+def make_backend(args):
+    """Return ``ask(prompt) -> str`` for the selected backend."""
+    if args.backend == "ollama":
+        from exam2.api import ollama_generate
 
-Audio Caption:
-{caption}
+        return lambda prompt: ollama_generate(
+            prompt, args.model, url=args.ollama_url, temperature=args.temperature
+        ).replace("\n", "")
 
-Question:
-{question}
+    from exam2.api import azure_client
 
-Choices:
-{formatted_choices}
+    client = azure_client()
+    extra = {}
+    if args.temperature is not None:
+        extra["temperature"] = args.temperature
+    if args.max_tokens:
+        extra["max_completion_tokens"] = args.max_tokens
 
-Instructions:
-- Select the SINGLE best answer.
-- Return ONLY the exact choice text.
-- Do not output the choice number.
-- Do not explain.
-- Do not output anything else.
-"""
+    def ask(prompt: str) -> str:
+        response = client.chat.completions.create(
+            model=args.model,
+            messages=[{"role": "system", "content": SYSTEM_PROMPT},
+                      {"role": "user", "content": prompt}],
+            **extra,
+        )
+        return (response.choices[0].message.content or "").strip()
 
-    response = client.chat.completions.create(
-        model=deployment,  # current deployment: "Llama-3.3-70B-Instruct"
-        messages=[
-            {"role": "system", "content": "You are a precise QA assistant."},
-            {"role": "user", "content": prompt}
-        ],
-        max_completion_tokens=256,
-        temperature=0.0,  # TODO for deterministic MCQ
-    )
+    return ask
 
-    return response.choices[0].message.content.strip()
 
-def build_paths(lang, task):
-    input_json = f"mmau-test-mini-en-{lang}_{task}_phi4.json"
-    output_json = f"mmau-test-mini-en-{lang}_{task}_llama33.json"
-    return input_json, output_json
-
-def process_qa_en(input_path, output_path): # for english only
-    with open(input_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    results = []
-
-    for idx, item in enumerate(data):
-        transcript = item.get("transcript") # change transcript 
-        caption = item.get("caption") # change caption 
-        question = item.get("question") # change languages 
-        choices = item.get("choices") # change choices
-
-        # if not transcript or not caption or not question or not choices:
-        # if not transcript or not question or not choices:
-        #     print(f"[{idx}] Missing required fields, skipping.")
-        #     results.append(item)
-        #     continue
-
-        print(f"[{idx}] Processing Q&A for ID: {item.get('id')}")
-
-        try:
-            # prediction = ask_gpt_5_mini(transcript, question, choices)
-            prediction = ask_llama33(transcript, caption, question, choices)
-            item["llama33"] = prediction ###
-            # item["gpt_52_trans_cap"] = prediction ###
-        except Exception as e:
-            print(f"[{idx}] Error: {e}")
-            item["llama33"] = None ###
-            item["llama33"] = str(e) ###
-
-        results.append(item)
-
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2, ensure_ascii=False)
-
-    print(f"\nDone! Saved results to: {output_path}")
-    
-def process_qa(input_path, output_path, lang):
-    with open(input_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    results = []
-
-    question_key = f"question_{lang}"
-    choices_key = f"choices_{lang}"
-    # output_key = f"gpt_52_trans_{lang}"
-    output_key = f"llama33_{lang}"
-
-    for idx, item in enumerate(data):
-        transcript = item.get("transcript")
-        caption = item.get("caption")
-        question = item.get(question_key)
-        choices = item.get(choices_key)
-
-        # if not transcript or not caption or not question or not choices:
-        if not question or not choices:
-            print(f"[{idx}] Missing required fields, skipping.")
-            results.append(item)
-            continue
-
-        print(f"[{idx}] Processing Q&A for ID: {item.get('id')}")
-
-        try:
-            # prediction = ask_gpt_5_mini(transcript, question, choices)
-            prediction = ask_llama33(transcript, caption, question, choices)
-            item[output_key] = prediction
-        except Exception as e:
-            print(f"[{idx}] Error: {e}")
-            item[output_key] = None
-            item[f"{output_key}_error"] = str(e)
-
-        results.append(item)
-
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2, ensure_ascii=False)
-
-    print(f"\nDone! Saved results to: {output_path}")
-    
-    
 def main():
-    parser = argparse.ArgumentParser(description="Process multilingual QA with GPT")
+    args = parse_args()
+    name = re.sub(r"[^\w.-]+", "-", args.model.lower()) + f"_{args.inputs}"
+    key = args.key or name
+    output = args.output or f"results/{name}.json"
 
-    parser.add_argument(
-        "--lang",
-        type=str,
-        required=True,
-        choices=["de", "en", "es", "zh", "ja", "ms"],
-        help="Target language"
-    )
+    ask = make_backend(args)
+    items = load_or_resume(args.data, output)
 
-    parser.add_argument(
-        "--task",
-        type=str,
-        required=True,
-        choices=["music", "sound", "speech"],
-        help="Task type"
-    )
+    def predict(item: dict, lang: str) -> str:
+        question, choices, _ = get_lang_fields(item, lang)
+        prompt = build_prompt(question, choices, item.get("transcript") or "",
+                              item.get("caption") or "", args.inputs)
+        return ask(prompt)
 
-    args = parser.parse_args()
+    rows = []
+    for lang in args.langs:
+        field = f"{key}_{lang}"
+        run_predictions(items, field, lambda it, lang=lang: predict(it, lang), output,
+                        save_every=args.save_every, desc=f"{args.model} [{lang}]")
+        rows.append((field, lang, score(items, field, lang, style="text")))
 
-    input_json, output_json = build_paths(args.lang, args.task)
-
-    print(f"Input: {input_json}")
-    print(f"Output: {output_json}")
-    print(f"Language: {args.lang}, Task: {args.task}")
-
-    process_qa(input_json, output_json, args.lang)
+    print("\n" + format_table(rows))
+    print(f"\nPredictions saved to {output}")
 
 
 if __name__ == "__main__":
-    # main() # python3 eval_azure_llama.py --lang zh --task speech
-    
-    input_json = "mmar-train_phi4.json"
-    output_json = "mmar-train_llama33.json"
-    process_qa_en(input_json, output_json)
+    main()

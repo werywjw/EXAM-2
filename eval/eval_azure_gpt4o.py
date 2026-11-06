@@ -1,70 +1,39 @@
-import os
-import json
-import base64
-import time
-from openai import AzureOpenAI
-from tqdm import tqdm
+#!/usr/bin/env python3
+"""Evaluate GPT-4o† (choice images + transcript + caption) on EXAM²-test via Azure OpenAI.
+
+The audio is given in cascaded form (GPT-4o-transcribe transcript and audio
+caption, see ``preprocess/``) together with one image per answer choice.
+
+    export AZURE_OPENAI_API_KEY=...  AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/
+    python eval/eval_azure_gpt4o.py --deployment gpt-4o --langs en de
+
+Predictions are stored under ``<key>_<lang>``; re-running resumes and retries
+failed requests. Score with ``python eval/score.py results/gpt4o.json --key gpt4o``.
+"""
+
+from __future__ import annotations
+
 import argparse
+import base64
+import mimetypes
+import sys
+import time
+from pathlib import Path
 
+from tqdm import tqdm
 
-# ─── Config ───────────────────────────────────────────────────────────────────
-parser = argparse.ArgumentParser(description="Multimodal evaluation with GPT-4o")
-parser.add_argument(
-    "--json_path",
-    type=str,
-    required=True,
-    help="Path to input JSON file"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make `exam2` importable
+from exam2.api import azure_client, is_content_filtered  # noqa: E402
+from exam2.data import (  # noqa: E402
+    LANGUAGES,
+    find_choice_image,
+    get_lang_fields,
+    load_or_resume,
+    run_predictions,
 )
-parser.add_argument(
-    "--image_folder",
-    type=str,
-    default="./test-mini-images",
-    help="Folder containing images"
-)
+from exam2.metrics import format_table, score  # noqa: E402
 
-args = parser.parse_args()
-
-JSON_PATH = args.json_path
-IMAGE_FOLDER = args.image_folder
-
-# JSON_PATH = "mmau-test-mini-en-en_music_llama33.json" ###
-# IMAGE_FOLDER = "./test-mini-images"
-
-SAVE_EVERY = 1  # save after each item (safe mode)
-
-client = AzureOpenAI(
-    api_key="REPLACE_WITH_YOUR_API_KEY",
-    api_version="2025-01-01-preview",
-    azure_endpoint="REPLACE_WITH_YOUR_AZURE_ENDPOINT"
-)
-
-def encode_image(image_path):
-    with open(image_path, "rb") as f:
-        return base64.b64encode(f.read()).decode("utf-8")
-
-def save_json(data):
-    with open(JSON_PATH, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-
-with open(JSON_PATH, "r", encoding="utf-8") as f:
-    data = json.load(f)
-
-for idx, item in enumerate(tqdm(data, desc="Processing", unit="q")):
-    qid = item["id"]
-
-    # Skip already processed
-    if "llama32_image_de" in item: ###
-        continue
-
-    try:
-        question = item["question_de"] ###
-        choices = item["choices_de"] ###
-        transcript = item.get("transcript", "")
-        caption = item.get("caption", "")
-
-        choices_text = "\n".join([f"{i+1}. {c}" for i, c in enumerate(choices)])
-
-        prompt_text = f"""
+PROMPT = """
 You are solving a multimodal question.
 
 Image 1 -> Choice 1
@@ -90,7 +59,7 @@ Question:
 {question}
 
 Choices:
-{choices_text}
+{choices}
 
 Transcript:
 {transcript}
@@ -99,53 +68,69 @@ Caption:
 {caption}
 """
 
-        content = [{"type": "text", "text": prompt_text}]
 
-        for i in range(len(choices)):
-            image_filename = f"{qid}_{i+1}.png"
-            image_path = os.path.join(IMAGE_FOLDER, image_filename)
+def image_part(path: Path) -> dict:
+    mime = mimetypes.guess_type(path.name)[0] or "image/png"
+    data = base64.b64encode(path.read_bytes()).decode("utf-8")
+    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
 
-            if os.path.exists(image_path):
-                base64_img = encode_image(image_path)
-                content.append({
-                    "type": "image_url",
-                    "image_url": {
-                        "url": f"data:image/png;base64,{base64_img}"
-                    }
-                })
-            else:
-                tqdm.write(f"⚠️ Missing image: {image_path}")
 
-        response = client.chat.completions.create(
-            model=DEPLOYMENT_NAME,
-            messages=[{"role": "user", "content": content}],
-            temperature=0,
-            max_tokens=256
+def parse_args():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--deployment", default="gpt-4o", help="Azure deployment name")
+    p.add_argument("--langs", nargs="+", choices=LANGUAGES, default=list(LANGUAGES))
+    p.add_argument("--data", default="data/test/EXAM^2-test.json")
+    p.add_argument("--image-root", default="data/test-mini-images", help="folder with <id>_<k>.png images")
+    p.add_argument("--output", default="results/gpt4o.json")
+    p.add_argument("--key", default="gpt4o", help="prediction field prefix")
+    p.add_argument("--save-every", type=int, default=1)
+    return p.parse_args()
+
+
+def main():
+    args = parse_args()
+    client = azure_client()
+    items = load_or_resume(args.data, args.output)
+
+    def predict(item: dict, lang: str) -> str:
+        question, choices, _ = get_lang_fields(item, lang)
+        text = PROMPT.format(
+            question=question,
+            choices="\n".join(f"{i + 1}. {c}" for i, c in enumerate(choices)),
+            transcript=item.get("transcript", ""),
+            caption=item.get("caption", ""),
         )
+        content = [{"type": "text", "text": text}]
+        for k in range(1, len(choices) + 1):
+            path = find_choice_image(args.image_root, item["id"], k)
+            if path is None:
+                tqdm.write(f"Missing image: {item['id']}_{k}")
+            else:
+                content.append(image_part(path))
+        try:
+            response = client.chat.completions.create(
+                model=args.deployment,
+                messages=[{"role": "user", "content": content}],
+                temperature=0,
+                max_tokens=256,
+            )
+        except Exception as e:
+            if is_content_filtered(e):
+                return "FILTERED"  # counted as wrong; not retried
+            time.sleep(1)
+            raise
+        return (response.choices[0].message.content or "").strip()
 
-        answer = response.choices[0].message.content.strip()
-        item["llama32_image_de"] = answer ###
+    rows = []
+    for lang in args.langs:
+        field = f"{args.key}_{lang}"
+        run_predictions(items, field, lambda it, lang=lang: predict(it, lang), args.output,
+                        save_every=args.save_every, desc=f"{args.deployment} [{lang}]")
+        rows.append((field, lang, score(items, field, lang, style="text")))
 
-        tqdm.write(f"✅ {qid} → {answer}")
+    print("\n" + format_table(rows))
+    print(f"\nPredictions saved to {args.output}")
 
-    except Exception as e:
-        error_msg = str(e)
 
-        if "content management policy" in error_msg.lower():
-            item["llama32_image_de"] = "FILTERED" ###
-            tqdm.write(f"🚫 {qid} → FILTERED (content policy)")
-        else:
-            item["llama32_image_de"] = "ERROR" ###
-            tqdm.write(f"❌ {qid} → ERROR: {error_msg[:100]}")
-
-        # Optional: small delay to avoid rapid failures
-        time.sleep(1)
-
-    if (idx + 1) % SAVE_EVERY == 0:
-        save_json(data)
-
-# Final save
-save_json(data)
-
-print("\n✅ Done. Safe + resumable + robust.")
-# python eval_azure_gpt4o.py --json_path mmau-test-mini-en-de_speech_llama33.json
+if __name__ == "__main__":
+    main()

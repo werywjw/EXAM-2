@@ -1,12 +1,21 @@
-torch
-torchvision
-torchaudio
-datasets
-peft
-transformers
-accelerate
+# Python >= 3.10
+
+# ── Training & local evaluation (Gemma3n-EXAM²) ──────────────────────────────
+torch>=2.1
+torchaudio>=2.1
+transformers>=4.53.0   # first release with Gemma3n
+peft>=0.11
+accelerate>=0.30
+timm                   # Gemma3n vision encoder
 soundfile
-librosa
-tqdm
+pillow
 numpy
-pandas
+tqdm
+
+# ── API baselines (eval/eval_azure_gpt4o.py, eval/eval_cascade.py) ───────────
+openai>=1.45
+requests
+
+# ── Benchmark construction (preprocess/, optional) ───────────────────────────
+diffusers
+yt-dlp                 # also needs an `ffmpeg` binary on PATH

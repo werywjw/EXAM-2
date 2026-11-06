@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# Media (downloaded or generated, see data/README.md)
+data/test-mini-audios/
+data/audio/
+data/clotho_audios/
+data/*-images/
+*.wav
+*.flac
+*.mp3
+
+# Training and evaluation outputs
+checkpoints/
+results/
+*.log
+*.tmp
