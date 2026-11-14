@@ -7,9 +7,11 @@
 <sup>1</sup>University of Munich &nbsp; <sup>2</sup>The Chinese University of Hong Kong, Shenzhen &nbsp; <sup>3</sup>Kyoto University &nbsp; <sup>4</sup>A\*STAR, Singapore
 <br><sup>†</sup>Corresponding author
 
-[![arXiv](https://img.shields.io/badge/arXiv-2608.23758-b31b1b.svg)](https://arxiv.org/abs/2608.23758)
-![Languages](https://img.shields.io/badge/languages-EN%20%7C%20DE%20%7C%20ES%20%7C%20JA%20%7C%20MS%20%7C%20ZH-4c8bf5)
-![Modalities](https://img.shields.io/badge/modalities-speech%20%7C%20sound%20%7C%20music%20%7C%20mix%20%7C%20image-2ea44f)
+[![Paper](https://img.shields.io/badge/Findings%20of%20IJCNLP--AACL-2026-ed1c24.svg)](https://aclanthology.org/2026.findings-aacl.129/)
+[![Poster](https://img.shields.io/badge/Poster-PDF-2ea44f.svg)](assets/EXAM2_Poster.pdf)
+[![Slides](https://img.shields.io/badge/Slides-PDF-007ec6.svg)](assets/EXAM2_Presentation.pdf)
+![Languages](https://img.shields.io/badge/Languages-EN%20%7C%20DE%20%7C%20ES%20%7C%20JA%20%7C%20MS%20%7C%20ZH-dfb317)
+![Modalities](https://img.shields.io/badge/Modalities-speech%20%7C%20sound%20%7C%20music%20%7C%20mix%20%7C%20image-8a2be2)
 
 </div>
 
@@ -101,7 +103,7 @@ EXAM-2/
 ├── train/        OmniLoRA fine-tuning of Gemma3n-E4B (Gemma3n-EXAM²)
 ├── eval/         evaluation of Gemma3n and API baselines + scoring        → eval/README.md
 ├── exam2/        shared code: data access, Gemma3n prompt, answer parsing and metrics
-└── assets/       figures
+└── assets/       figures, conference poster and presentation slides
 ```
 
 ## Getting Started
@@ -161,19 +163,18 @@ API baselines (GPT-4o†, GPT-5-mini†, GPT-5.2†, Llama-3.3, Phi-4 via Ollama
 
 ## Citation
 
-If you find EXAM<sup>2</sup> useful, please cite:
+If you find EXAM<sup>2</sup> useful, please kindly cite:
 
 ```bibtex
-@article{wang2026exam,
-  title   = {{EXAM$^2$}: Extending Audio Understanding in Multilingual and Multimodal Analysis},
-  author  = {Wang, Jiawen and Gao, Xiaoxue and Pang, Zi Haur and Chen, Nancy F.},
-  journal = {arXiv preprint arXiv:2608.23758},
-  year    = {2026}
+@inproceedings{wang2026exam2,
+  title={EXAM2: ̲Extending ̲Audio Understanding in ̲Multilingual and ̲Multimodal Analysis},
+  author={Wang, Jiawen and Gao, Xiaoxue and Pang, Zi Haur and Chen, Nancy},
+  booktitle={Findings of the Association for Computational Linguistics: IJCNLP-AACL 2026},
+  pages={2527--2543},
+  year={2026}
 }
 ```
 
 ## Acknowledgements
-
-EXAM<sup>2</sup> builds on [MMAU](https://github.com/Sakshi-DS/MMAU), [MMAR](https://github.com/ddlBoJack/MMAR), [Clotho](https://zenodo.org/records/4783391) and [AudioMCQ](https://arxiv.org/abs/2509.21060), and fine-tunes [Gemma 3n](https://huggingface.co/google/gemma-3n-E4B-it). We thank their authors for releasing them.
 
 This research is supported by UDF01004676 and the National Research Foundation, Singapore under its National Large Language Models Funding Initiative (AISG Award No: AISG-NMLP-2024-004), and by A\*STAR under its RIE2025 Japan-Singapore Joint Call: Japan Science and Technology Agency (JST) and Agency for Science, Technology and Research (A\*STAR) 2024 (Award R24I6IR136).

@@ -99,4 +99,6 @@ The test item is `7722117e-32fc-4786-813a-3a5666e449e0`: its `answer_zh` should 
 
 ## Licenses
 
-EXAM<sup>2</sup> is derived from MMAU, MMAR, Clotho and AudioMCQ, which are released under Creative Commons licenses. The Stable Diffusion images are subject to the CreativeML Open RAIL-M license. Please respect the licenses of the original datasets when using the audio.
+The annotations in this folder (questions, answer choices and their translations) are released under [CC BY 4.0](LICENSE). The code in this repository is under the [MIT License](../LICENSE).
+
+The EXAM<sup>2</sup> questions are adapted from MMAU and AudioMCQ, both released under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), and from MMAR, which builds on MMAU. We modified them by filtering, adding an image to every answer choice and translating them into five more languages. The audio comes from MMAU, MMAR and Clotho and keeps the license of its source. The Stable Diffusion images are subject to the CreativeML Open RAIL-M license. Please respect the licenses of the original datasets when using the audio and images.
